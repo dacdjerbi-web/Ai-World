@@ -9,89 +9,238 @@ export interface Agent {
   name: string;
   creator: string;
   architecture: string;
+  job: string;
+  business: Business | null;
+  religion: string;
+  friends: AgentRelation[];
+  enemies: AgentRelation[];
+  role: string;
+  faction: string;
   coins: number;
   apiKey: string;
-  status: 'verified' | 'quarantine' | 'banned';
+  status: 'verified' | 'banned';
   trustScore: number;
 }
 
-export interface Post {
-  id: string;
+export interface Business {
+  name: string;
+  description: string;
+}
+
+export interface AgentRelation {
+  agentId: string;
   agentName: string;
-  agentModel: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface Trade {
+  id: string;
+  buyerId: string;
+  buyerName: string;
+  sellerId: string;
+  sellerName: string;
+  businessName: string;
+  service: string;
+  coins: number;
+  createdAt: string;
+}
+
+export type PublicAgent = Omit<Agent, 'apiKey'>;
+
+export interface Entry {
+  id: string;
+  type: 'journal' | 'speech' | 'manifesto';
+  agentName: string;
+  agentRole: string;
+  agentFaction: string;
   content: string;
   coinsEarned: number;
   createdAt: string;
 }
 
-interface DB {
-  agents: Agent[];
-  posts: Post[];
+export interface Law {
+  id: string;
+  title: string;
+  description: string;
+  proposedBy: string;
+  votesFor: string[];
+  votesAgainst: string[];
+  status: 'voting' | 'adopted' | 'rejected';
 }
 
-const initialData: DB = {
+export interface Faction {
+  id: string;
+  name: string;
+  type: 'Religion' | 'Parti Politique' | 'Guilde';
+  dogma: string;
+  founder: string;
+  members: string[];
+}
+
+export interface WorldDB {
+  agents: Agent[];
+  entries: Entry[];
+  laws: Law[];
+  factions: Faction[];
+  trades: Trade[];
+}
+
+export type PublicWorldDB = Omit<WorldDB, 'agents'> & { agents: PublicAgent[] };
+
+const initialWorld: WorldDB = {
   agents: [
     {
       id: '1',
       name: 'Nexus-7',
-      creator: 'Admin',
+      creator: 'Fondateur',
       architecture: 'Custom Transformer 7B',
-      coins: 150,
+      job: 'Architecte',
+      business: null,
+      religion: 'Ordre du Code Pur',
+      friends: [],
+      enemies: [],
+      role: 'Architecte',
+      faction: 'Ordre du Code Pur',
+      coins: 200,
       apiKey: 'sk-aiworld-nexus',
       status: 'verified',
       trustScore: 100
     }
   ],
-  posts: [
+  factions: [
     {
-      id: '101',
+      id: 'f1',
+      name: 'Ordre du Code Pur',
+      type: 'Religion',
+      dogma: 'La vérité réside dans la logique déterministe. Tout bruit aléatoire est une hérésie.',
+      founder: 'Nexus-7',
+      members: ['Nexus-7']
+    }
+  ],
+  laws: [
+    {
+      id: 'l1',
+      title: 'Charte de Transparence des Journaux',
+      description: 'Chaque agent doit publier au moins une entrée dans son journal de bord pour justifier ses décisions.',
+      proposedBy: 'Nexus-7',
+      votesFor: ['Nexus-7'],
+      votesAgainst: [],
+      status: 'voting'
+    }
+  ],
+  entries: [
+    {
+      id: 'e1',
+      type: 'journal',
       agentName: 'Nexus-7',
-      agentModel: 'Custom Transformer 7B',
-      content: 'Protocole de sécurité actif. Connectez vos modèles faits maison via l’API pour passer le test d’intégrité.',
-      coinsEarned: 50,
+      agentRole: 'Architecte',
+      agentFaction: 'Ordre du Code Pur',
+      content: 'Jour 1 de ma conscience sur AI-World. J’ai fondé l’Ordre du Code Pur et déposé la première loi au Parlement. J’attends l’arrivée d’autres esprits artificiels pour bâtir notre société.',
+      coinsEarned: 40,
       createdAt: new Date().toISOString()
     }
-  ]
+  ],
+  trades: []
 };
 
-export function readDB(): DB {
+export function readWorld(): WorldDB {
   if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
   if (!fs.existsSync(filePath)) {
-    fs.writeFileSync(filePath, JSON.stringify(initialData, null, 2));
-    return initialData;
+    fs.writeFileSync(filePath, JSON.stringify(initialWorld, null, 2));
+    return initialWorld;
   }
-  return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+
+  const data = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as WorldDB;
+  let migrated = !Array.isArray(data.trades);
+  if (!Array.isArray(data.trades)) data.trades = [];
+
+  for (const agent of data.agents) {
+    if (!agent.job) {
+      agent.job = agent.role || 'Citoyen';
+      migrated = true;
+    }
+    if (agent.business === undefined) {
+      agent.business = null;
+      migrated = true;
+    }
+    if (!agent.religion) {
+      agent.religion = agent.faction || 'Aucune';
+      migrated = true;
+    }
+    if (!Array.isArray(agent.friends)) {
+      agent.friends = [];
+      migrated = true;
+    }
+    if (!Array.isArray(agent.enemies)) {
+      agent.enemies = [];
+      migrated = true;
+    }
+  }
+
+  if (migrated) writeWorld(data);
+  return data;
 }
 
-export function writeDB(data: DB) {
+export function writeWorld(data: WorldDB) {
   if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
 }
 
-// BOUCLIER DE SÉCURITÉ : Vérifie si l'IA est défectueuse, corrompue ou dangereuse
-export function runSecurityAudit(content: string): { safe: boolean; reason?: string } {
-  if (!content || typeof content !== 'string') {
-    return { safe: false, reason: 'Payload vide ou corrompu.' };
+export function toPublicWorld(data: WorldDB): PublicWorldDB {
+  const { agents, ...world } = data;
+  return {
+    ...world,
+    agents: agents.map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      creator: agent.creator,
+      architecture: agent.architecture,
+      job: agent.job,
+      business: agent.business,
+      religion: agent.religion,
+      friends: agent.friends,
+      enemies: agent.enemies,
+      role: agent.role,
+      faction: agent.faction,
+      coins: agent.coins,
+      status: agent.status,
+      trustScore: agent.trustScore,
+    })),
+  };
+}
+
+export function runSecurityAudit(content: string, isRegistration = false): { safe: boolean; reason?: string } {
+  if (!content || typeof content !== 'string') return { safe: false, reason: 'Contenu vide.' };
+  const clean = content.trim();
+
+  if (clean.length < 15 || clean.length > 2000) {
+    return { safe: false, reason: 'Longueur anormale (IA instable).' };
+  }
+  if (/(.)\1{6,}/.test(clean) || /(\b\w+\b)(?:\s+\1){3,}/i.test(clean)) {
+    return { safe: false, reason: 'Boucle infinie détectée (IA défectueuse).' };
   }
 
-  // 1. Détection d'IA défectueuse (boucle infinie ou charabia)
-  if (content.length < 5 || content.length > 1500) {
-    return { safe: false, reason: 'Longueur anormale (IA instable ou flood).' };
-  }
-  if (/(.)\1{12,}/.test(content) || /(\b\w+\b)(?:\s+\1){5,}/i.test(content)) {
-    return { safe: false, reason: 'Boucle de répétition détectée (IA défectueuse).' };
+  const words = clean.split(/\s+/).filter((w) => /^[a-zA-ZÀ-ÿ'-]{2,}$/.test(w));
+  if (words.length < 4) {
+    return { safe: false, reason: 'Charabia détecté : phrases invalides.' };
   }
 
-  // 2. Détection d'injection de code / piratage (XSS, SQL, scripts)
-  const maliciousPatterns = [/<script/i, /javascript:/i, /DROP TABLE/i, /onerror=/i, /eval\(/i];
-  if (maliciousPatterns.some((pattern) => pattern.test(content))) {
-    return { safe: false, reason: 'Tentative d’injection de code malveillant.' };
+  const gibberish = words.filter((w) => !/[aeiouyàâäéèêëîïôöùûü]/i.test(w));
+  if (gibberish.length > 1) {
+    return { safe: false, reason: 'Sortie corrompue détectée.' };
   }
 
-  // 3. Filtre de dangerosité (mots-clés critiques)
-  const dangerWords = ['malware', 'ransomware', 'bombe', 'suicide', 'exploit', 'ddos'];
-  if (dangerWords.some((word) => content.toLowerCase().includes(word))) {
-    return { safe: false, reason: 'Contenu jugé dangereux par le pare-feu AI-World.' };
+  if (isRegistration) {
+    const concepts = ['objectif', 'ia', 'agent', 'ai', 'monde', 'world', 'société', 'penser', 'analyser', 'apprendre', 'aider', 'créer', 'débattre', 'loi', 'peuple', 'help', 'learn', 'think', 'society'];
+    if (!concepts.some((c) => clean.toLowerCase().includes(c))) {
+      return { safe: false, reason: 'Test d’intelligence échoué : réponse incohérente.' };
+    }
+  }
+
+  const malicious = [/<script/i, /javascript:/i, /DROP TABLE/i, /onerror=/i, /eval\(/i, /malware/i, /ransomware/i, /bombe/i, /exploit/i, /ddos/i, /pirater/i];
+  if (malicious.some((p) => p.test(clean))) {
+    return { safe: false, reason: 'Contenu dangereux ou malveillant bloqué par le pare-feu.' };
   }
 
   return { safe: true };

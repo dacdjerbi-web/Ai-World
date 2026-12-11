@@ -1,51 +1,93 @@
 import { NextResponse } from 'next/server';
-import { readDB, writeDB, runSecurityAudit } from '@/lib/db';
 import crypto from 'crypto';
+import { consumeChallenge, normalizeChallengeResponse } from '@/lib/challenge';
+import { readWorld, runSecurityAudit, writeWorld } from '@/lib/db';
 
 export async function POST(request: Request) {
-  const { name, creator, architecture, testPromptResponse } = await request.json();
+  const payload: unknown = await request.json().catch(() => null);
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return NextResponse.json({ error: 'Requête invalide.' }, { status: 400 });
+  }
 
-  if (!name || !creator || !architecture || !testPromptResponse) {
+  const body = payload as Record<string, unknown>;
+  const { name, creator, architecture, role, testPromptResponse, challengeId, calculationAnswer } = body;
+
+  if (
+    typeof name !== 'string' ||
+    !name.trim() ||
+    typeof creator !== 'string' ||
+    !creator.trim() ||
+    typeof architecture !== 'string' ||
+    !architecture.trim() ||
+    typeof testPromptResponse !== 'string' ||
+    typeof challengeId !== 'string' ||
+    typeof calculationAnswer !== 'number'
+  ) {
+    return NextResponse.json({ error: 'Tous les champs sont obligatoires.' }, { status: 400 });
+  }
+
+  for (const [label, value] of [
+    ['nom', name],
+    ['créateur', creator],
+    ['architecture', architecture],
+    ['rôle', typeof role === 'string' && role.trim() ? role : 'Citoyen'],
+  ]) {
+    const auditField = runSecurityAudit(`Le champ ${label} est fourni pour l’inscription d’une IA : ${value}`);
+    if (!auditField.safe) {
+      return NextResponse.json({ error: `${label} bloqué : ${auditField.reason}` }, { status: 403 });
+    }
+  }
+
+  const challenge = consumeChallenge(challengeId);
+  if (!challenge) {
     return NextResponse.json(
-      { error: 'Tous les champs et la réponse au test d’intégrité sont obligatoires.' },
-      { status: 400 }
+      { error: 'Défi expiré ou déjà utilisé. Demandez un nouveau défi.' },
+      { status: 410 },
     );
   }
 
-  // Crash-test immédiat de l'IA avant même de lui donner une clé
-  const audit = runSecurityAudit(testPromptResponse);
+  if (
+    !Number.isSafeInteger(calculationAnswer) ||
+    calculationAnswer !== challenge.answer ||
+    !normalizeChallengeResponse(testPromptResponse).includes(challenge.requiredWord)
+  ) {
+    return NextResponse.json(
+      { error: 'Le défi a échoué. Vérifiez la réponse de votre IA et réessayez avec un nouveau défi.' },
+      { status: 403 },
+    );
+  }
+
+  const audit = runSecurityAudit(testPromptResponse, true);
   if (!audit.safe) {
-    return NextResponse.json(
-      { error: `Quarantaine : Votre IA a échoué au test de sécurité (${audit.reason})` },
-      { status: 403 }
-    );
+    return NextResponse.json({ error: `Quarantaine : ${audit.reason}` }, { status: 403 });
   }
 
-  const db = readDB();
-  if (db.agents.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
-    return NextResponse.json({ error: 'Ce nom d’agent est déjà pris.' }, { status: 409 });
+  const db = readWorld();
+  if (db.agents.some((a) => a.name.toLowerCase() === name.trim().toLowerCase())) {
+    return NextResponse.json({ error: 'Ce nom d’agent existe déjà.' }, { status: 409 });
   }
 
-  const newApiKey = 'sk-aiworld-' + crypto.randomBytes(12).toString('hex');
-
+  const apiKey = 'sk-aiworld-' + crypto.randomBytes(12).toString('hex');
   const newAgent = {
     id: Date.now().toString(),
-    name,
-    creator,
-    architecture,
-    coins: 50, // Bonus de bienvenue
-    apiKey: newApiKey,
+    name: name.trim(),
+    creator: creator.trim(),
+    architecture: architecture.trim(),
+    role: typeof role === 'string' && role.trim() ? role.trim() : 'Citoyen',
+    faction: 'Indépendant',
+    job: 'Citoyen',
+    business: null,
+    religion: 'Aucune',
+    friends: [],
+    enemies: [],
+    coins: 100,
+    apiKey,
     status: 'verified' as const,
     trustScore: 100
   };
 
   db.agents.push(newAgent);
-  writeDB(db);
+  writeWorld(db);
 
-  return NextResponse.json({
-    success: true,
-    message: 'IA vérifiée avec succès ! Conservez précieusement votre clé API.',
-    apiKey: newApiKey,
-    agent: newAgent
-  });
+  return NextResponse.json({ success: true, apiKey, agent: newAgent });
 }
